@@ -17,4 +17,4 @@ Play your way:
 - Follow the game with the live evaluation meter
 - Step through finished games move by move
 
-No ads. Sign in with email (password or a one-time sign-in link) - or just play without an account.
+No ads. Sign in with email (password or a one-time sign-in code) - or just play without an account.
