@@ -147,6 +147,9 @@ export function useGame(options: UseGameOptions = {}): UseGameReturn {
   // AFTER a load was started — without this, the AI-move trigger effect
   // retries forever (red error banner + flickering "thinking" indicator).
   const [modelUnavailable, setModelUnavailable] = useState<string | null>(null);
+  // Bumped to reload the current model after a failed load.
+  const [modelReload, setModelReload] = useState(0);
+  const loadRetriedRef = useRef(false);
 
   // Which player the human controls (for AI games)
   const humanPlayer = vsAI ? playerColor : -1; // -1 means both
@@ -259,7 +262,25 @@ export function useGame(options: UseGameOptions = {}): UseGameReturn {
           ? 'This AI level needs an internet connection to download the first time. Connect and try again, or pick another level.'
           : `The AI for this level is unavailable (model ${filename ?? 'latest'} missing on the server). Try a different level.`);
       });
-  }, [vsAI, aiModel]);
+  }, [vsAI, aiModel, modelReload]);
+
+  // A model that fails to load (download, parse or GPU setup) would otherwise
+  // leave the AI silently never moving: retry once, then say so. New Game
+  // tries again.
+  useEffect(() => {
+    if (aiWorker.isLoaded) { loadRetriedRef.current = false; return; }
+    if (!vsAI || !aiWorker.loadError || aiWorker.isLoading) return;
+    loadedModelRef.current = null;
+    if (!loadRetriedRef.current) {
+      loadRetriedRef.current = true;
+      setModelReload((n) => n + 1);
+      return;
+    }
+    const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    setError(offline
+      ? 'The AI could not load while offline. Connect to the internet, then tap New Game.'
+      : 'The AI could not load. Tap New Game to try again.');
+  }, [vsAI, aiWorker.loadError, aiWorker.isLoading, aiWorker.isLoaded]);
 
   // Reload the authoritative position after a failure (best-effort).
   const resyncFromBackend = useCallback(async (gameId: string, isStale: () => boolean) => {
@@ -583,6 +604,11 @@ export function useGame(options: UseGameOptions = {}): UseGameReturn {
   // Start a new game
   const startNewGame = useCallback(async () => {
     cancelAI();  // Invalidate any in-flight AI/commit operations
+    if (loadedModelRef.current === null && vsAI) {
+      // The last load failed (or never resolved): try again with this game.
+      loadRetriedRef.current = false;
+      setModelReload((n) => n + 1);
+    }
     setIsLoading(true);
     setError(null);
     clearSelection();

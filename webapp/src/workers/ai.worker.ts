@@ -17,7 +17,7 @@ import { createGPUModelFromOnnx } from '../engine/webglForwardPass';
 import { onnxInputPlanes } from '../engine/onnxWeights';
 import { search, type MCTSConfig, type MCTSNode, DEFAULT_CONFIG } from '../engine/mcts';
 import type { EngineState } from '../engine/state';
-import { getCachedModel, cacheModel } from '../engine/modelCache';
+import { getCachedModel, cacheModel, deleteCachedModel } from '../engine/modelCache';
 
 // ONNX Runtime is loaded dynamically to handle import failures gracefully
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -267,6 +267,8 @@ async function handleLoad(msg: LoadMessage): Promise<void> {
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error loading model';
+    // A corrupt cached copy would fail every load; drop it so the retry downloads.
+    await deleteCachedModel(msg.modelVersion);
     self.postMessage({ type: 'loaded', success: false, error: message });
   }
 }
@@ -314,6 +316,14 @@ async function handleSearch(msg: SearchMessage): Promise<void> {
         value: progress.value,
       });
     }, reuse);
+
+    // A context lost mid-search returns garbage priors: discard the result
+    // and let the host rebuild the worker and search again.
+    if (evaluator instanceof GPUEvaluator && evaluator.isContextLost()) {
+      result.rootNode.children.clear();
+      self.postMessage({ type: 'search_result', success: false, error: GL_CONTEXT_LOST });
+      return;
+    }
 
     // Extract scalars before dropping the tree reference.
     const { bestMove, simsDone, value } = result;

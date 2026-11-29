@@ -27,7 +27,8 @@ export async function getCachedModel(
 ): Promise<ArrayBuffer | null> {
   try {
     const db = await openDB();
-    return new Promise((resolve, reject) => {
+    // await, so a rejection lands in this catch (cache is best-effort)
+    return await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const store = tx.objectStore(STORE_NAME);
       const request = store.get(version);
@@ -45,7 +46,8 @@ export async function cacheModel(
 ): Promise<void> {
   try {
     const db = await openDB();
-    return new Promise((resolve, reject) => {
+    // await, so a rejection lands in this catch (cache is best-effort)
+    return await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
       const request = store.put(data, version);
@@ -57,10 +59,24 @@ export async function cacheModel(
   }
 }
 
+export async function deleteCachedModel(version: string): Promise<void> {
+  try {
+    const db = await openDB();
+    return await new Promise((resolve, reject) => {
+      const request = db.transaction(STORE_NAME, 'readwrite').objectStore(STORE_NAME).delete(version);
+      request.onsuccess = () => resolve();
+      request.onerror = () => reject(request.error);
+    });
+  } catch {
+    // Silently fail
+  }
+}
+
 export async function clearModelCache(): Promise<void> {
   try {
     const db = await openDB();
-    return new Promise((resolve, reject) => {
+    // await, so a rejection lands in this catch (cache is best-effort)
+    return await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
       const request = store.clear();

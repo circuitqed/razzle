@@ -44,6 +44,12 @@ interface UseAIWorkerReturn extends AIWorkerState {
 
 export const SEARCH_CANCELLED = 'Search cancelled';
 
+/** A search that sends nothing for this long is treated as hung (a worker
+ * WebKit killed silently, a stuck GPU). Progress arrives every 50 sims, so
+ * even the pure-TS fallback on an old phone reports well within it. */
+const SEARCH_STALL_MS = 60_000;
+const SEARCH_STALLED = 'The AI stopped responding';
+
 // Serialize EngineState for postMessage (BigInt -> string)
 function serializeState(s: EngineState) {
   return {
@@ -92,6 +98,8 @@ export function useAIWorker(): UseAIWorkerReturn {
     return () => { mountedRef.current = false; };
   }, []);
 
+  const lastWorkerMessageRef = useRef(0);
+
   // Create a new worker and wire up message handlers
   const createWorker = useCallback((): Worker | null => {
     try {
@@ -130,6 +138,7 @@ export function useAIWorker(): UseAIWorkerReturn {
       };
 
       worker.onmessage = (event) => {
+        lastWorkerMessageRef.current = Date.now();
         const msg = event.data;
         switch (msg.type) {
           case 'loaded':
@@ -350,7 +359,18 @@ export function useAIWorker(): UseAIWorkerReturn {
       try {
         result = await new Promise<{ bestMove: number; simsDone: number; value: number }>(
           (resolve, reject) => {
-            searchResolverRef.current = { resolve, reject };
+            const resolver = {
+              resolve: (r: { bestMove: number; simsDone: number; value: number }) => { clearInterval(watchdog); resolve(r); },
+              reject: (e: Error) => { clearInterval(watchdog); reject(e); },
+            };
+            searchResolverRef.current = resolver;
+            lastWorkerMessageRef.current = Date.now();
+            const watchdog = setInterval(() => {
+              if (searchResolverRef.current !== resolver) { clearInterval(watchdog); return; }
+              if (Date.now() - lastWorkerMessageRef.current < SEARCH_STALL_MS) return;
+              searchResolverRef.current = null;
+              resolver.reject(new Error(SEARCH_STALLED));
+            }, 5_000);
             workerRef.current!.postMessage({
               type: 'search',
               state: serializeState(engineState),
@@ -359,6 +379,12 @@ export function useAIWorker(): UseAIWorkerReturn {
           },
         );
       } catch (err) {
+        // Hung search: rebuild the worker and retry once.
+        if (err instanceof Error && err.message === SEARCH_STALLED) {
+          resetWorker();
+          if (!retried) return searchFn(engineState, config, true);
+          throw err;
+        }
         // GPU context reclaimed by iOS (typically after backgrounding):
         // rebuild the worker and retry once.
         if (!retried && err instanceof Error && err.message === GL_CONTEXT_LOST) {

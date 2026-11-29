@@ -36,9 +36,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const currentUser = await authApi.getCurrentUser();
       setUser(currentUser);
     } catch (error) {
-      setUser(null);
+      // getCurrentUser returns null on 401, so this is a network or server
+      // error: keep whatever we knew rather than signing the user out.
     }
   }, []);
+
+  // Launched offline: we couldn't check the session, so check again once the
+  // connection is back.
+  useEffect(() => {
+    const onOnline = () => { void refreshUser(); };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [refreshUser]);
 
   // Check auth state on mount
   useEffect(() => {
