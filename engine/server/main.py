@@ -17,7 +17,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
 from contextlib import asynccontextmanager
 
 import jwt
@@ -25,7 +25,7 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, Requ
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, RedirectResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 import shutil
 
 from razzle.core.state import GameState
@@ -212,15 +212,20 @@ class AuthResponse(BaseModel):
 
 # --- Email/OAuth Auth Models ---
 
+# Emails, usernames and codes typed on a phone often pick up a stray space
+# (QuickType inserts one after a suggestion); strip it before validating.
+Trimmed = Annotated[str, StringConstraints(strip_whitespace=True)]
+
+
 class EmailRegisterRequest(BaseModel):
-    email: str = Field(..., min_length=5, max_length=255)
-    username: str = Field(..., min_length=3, max_length=32, pattern=r'^[a-zA-Z0-9_]+$')
+    email: Trimmed = Field(..., min_length=5, max_length=255)
+    username: Trimmed = Field(..., min_length=3, max_length=32, pattern=r'^[a-zA-Z0-9_]+$')
     password: str = Field(..., min_length=6, max_length=128)
     display_name: Optional[str] = Field(None, max_length=64)
 
 
 class EmailLoginRequest(BaseModel):
-    email: str  # Can be email or username for legacy
+    email: Trimmed  # Can be email or username for legacy
     password: str
 
 
@@ -271,7 +276,7 @@ class AppleCompleteRequest(BaseModel):
 
 
 class MagicLinkRequest(BaseModel):
-    email: str = Field(..., min_length=5, max_length=255)
+    email: Trimmed = Field(..., min_length=5, max_length=255)
 
 
 class MagicLinkVerifyRequest(BaseModel):
@@ -279,8 +284,8 @@ class MagicLinkVerifyRequest(BaseModel):
 
 
 class MagicCodeVerifyRequest(BaseModel):
-    email: str = Field(..., min_length=5, max_length=255)
-    code: str = Field(..., min_length=6, max_length=6)
+    email: Trimmed = Field(..., min_length=5, max_length=255)
+    code: Trimmed = Field(..., min_length=6, max_length=6)
 
 
 class AppTicketExchangeRequest(BaseModel):
@@ -298,7 +303,7 @@ class WsTicketResponse(BaseModel):
 
 
 class ForgotPasswordRequest(BaseModel):
-    email: str
+    email: Trimmed
 
 
 class ResetPasswordRequest(BaseModel):
@@ -1493,7 +1498,12 @@ game_create_limiter = RateLimiter(max_requests=20, window_seconds=60)
 
 
 def get_client_ip(request: Request) -> str:
-    """Get client IP, respecting X-Forwarded-For from nginx/Cloudflare."""
+    """Get client IP for rate limiting. Prefer CF-Connecting-IP, which
+    Cloudflare sets itself: the first X-Forwarded-For entry is whatever the
+    client sent, so rotating it would dodge the limits."""
+    cf_ip = request.headers.get("cf-connecting-ip")
+    if cf_ip:
+        return cf_ip.strip()
     forwarded = request.headers.get("x-forwarded-for")
     if forwarded:
         return forwarded.split(",")[0].strip()
@@ -4245,6 +4255,18 @@ class GameFullResponse(BaseModel):
     client_type: Optional[str] = None
 
 
+def _public_user_id(user_id: Optional[str]) -> Optional[str]:
+    """User id safe to show other people: an anon id is that guest's whole
+    credential (X-Anon-Id / ?anon_id=), so it is never returned."""
+    return None if user_id and user_id.startswith("anon_") else user_id
+
+
+def _public_game_summary(g: dict) -> "GameSummary":
+    return GameSummary(**{**g,
+        "player1_user_id": _public_user_id(g.get("player1_user_id")),
+        "player2_user_id": _public_user_id(g.get("player2_user_id"))})
+
+
 @app.get("/games", response_model=GameListResponse)
 async def list_games(
     player_id: Optional[str] = None,
@@ -4266,7 +4288,7 @@ async def list_games(
         per_page=per_page,
     )
     return GameListResponse(
-        games=[GameSummary(**g) for g in result["games"]],
+        games=[_public_game_summary(g) for g in result["games"]],
         total=result["total"],
         page=result["page"],
         per_page=result["per_page"],
@@ -4285,8 +4307,8 @@ async def get_game_full(game_id: str):
         game_id=data["game_id"],
         player1_type=data["player1_type"],
         player2_type=data["player2_type"],
-        player1_user_id=data["player1_user_id"],
-        player2_user_id=data["player2_user_id"],
+        player1_user_id=_public_user_id(data["player1_user_id"]),
+        player2_user_id=_public_user_id(data["player2_user_id"]),
         status=data["status"],
         winner=data["winner"],
         ply=data["ply"],

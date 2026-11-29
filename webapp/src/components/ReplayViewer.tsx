@@ -7,6 +7,7 @@ import type { GameFull } from '../api/games';
 import { decodeMove } from '../types';
 import { reconstructPositions, getLastMoveAtPosition, generatePGN, type ReplayState } from '../utils/replay';
 import { exportGameGif } from '../utils/exportGif';
+import { isNativeApp } from '../api/base';
 import { useDialogA11y } from '../hooks/useDialogA11y';
 
 const END_TURN_MOVE = -1;
@@ -293,13 +294,14 @@ export default function ReplayViewer({ gameId, onClose }: ReplayViewerProps) {
                 >
                   {pgnCopied ? 'Copied!' : 'Copy PGN'}
                 </button>
-                <button
+                {/* WKWebView ignores <a download>, so the export has nowhere to go in the app. */}
+                {!isNativeApp && <button
                   onClick={handleExportGif}
                   className="px-3 py-1 text-sm bg-gray-700 hover:bg-gray-600 text-gray-300 rounded transition-colors"
                   title="Export as animated GIF"
                 >
                   Export GIF
-                </button>
+                </button>}
               </>
             )}
             <button

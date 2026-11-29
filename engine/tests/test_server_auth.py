@@ -303,3 +303,22 @@ class TestMagicCode:
     def test_unknown_email_is_rejected(self, client, sent):
         r = client.post('/auth/magic-link/verify-code', json={'email': 'nobody@example.com', 'code': '123456'})
         assert r.status_code == 400
+
+
+class TestAccountDeletion:
+    """In-app deletion (guideline 5.1.1(v)), incl. the shared review account."""
+
+    def test_delete_frees_username(self, client):
+        client.post('/auth/register', json={'username': 'goner', 'password': 'password123'})
+        assert client.delete('/auth/account').status_code == 200
+        r = client.post('/auth/login/email', json={'email': 'goner', 'password': 'password123'})
+        assert r.status_code == 401
+
+    def test_review_demo_account_comes_back_empty(self, client):
+        r = client.post('/auth/register', json={'username': 'appreview', 'password': 'password123'})
+        old_id = r.json()['user']['user_id']
+        assert client.delete('/auth/account').status_code == 200
+        client.cookies.clear()
+        r = client.post('/auth/login/email', json={'email': ' appreview ', 'password': 'password123'})
+        assert r.status_code == 200
+        assert r.json()['user']['user_id'] != old_id

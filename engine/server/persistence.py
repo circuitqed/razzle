@@ -7,6 +7,7 @@ Provides durable storage for games and user accounts.
 import gzip
 import hashlib
 import json
+import os
 import secrets
 import sqlite3
 import threading
@@ -1214,6 +1215,12 @@ def create_user_apple(
             return None
 
 
+# Shared App Store review demo accounts: deleting one recreates it empty.
+REVIEW_DEMO_USERNAMES = frozenset(
+    u.strip().lower() for u in os.environ.get("REVIEW_DEMO_USERNAMES", "appreview").split(",") if u.strip()
+)
+
+
 def delete_user_account(
     user_id: str,
     db_path: Path = None
@@ -1229,7 +1236,8 @@ def delete_user_account(
         db_path = DEFAULT_DB_PATH
     with get_connection(db_path) as conn:
         row = conn.execute(
-            "SELECT user_id FROM users WHERE user_id = ? AND is_active = 1",
+            "SELECT user_id, username, password_hash, display_name FROM users"
+            " WHERE user_id = ? AND is_active = 1",
             (user_id,)
         ).fetchone()
         if row is None:
@@ -1245,6 +1253,14 @@ def delete_user_account(
                 apple_id = NULL
             WHERE user_id = ?
         """, (user_id,))
+        if row["username"] in REVIEW_DEMO_USERNAMES:
+            # App Review tests deletion with the shared demo account; give the
+            # next review a fresh, empty account with the same sign-in.
+            conn.execute("""
+                INSERT INTO users (user_id, username, password_hash, display_name, created_at)
+                VALUES (?, ?, ?, ?, ?)
+            """, (secrets.token_hex(8), row["username"], row["password_hash"],
+                  row["display_name"], datetime.utcnow().isoformat() + 'Z'))
         conn.commit()
         return True
 
@@ -3017,8 +3033,9 @@ def join_online_game(
         opponent = None
         if host_user_id:
             if host_user_id.startswith("anon_"):
+                # An anon id is the guest's whole credential: never hand it out.
                 opponent = {
-                    "user_id": host_user_id,
+                    "user_id": None,
                     "display_name": "Anonymous",
                 }
             else:
@@ -3146,7 +3163,7 @@ def get_online_game_status(
         if your_color == 0 and row["player2_user_id"]:
             opp_id = row["player2_user_id"]
             opponent = {
-                "user_id": opp_id,
+                "user_id": None if opp_id.startswith("anon_") else opp_id,
                 "display_name": row["p2_name"] or ("Anonymous" if opp_id.startswith("anon_") else opp_id),
                 "username": row["p2_username"],
                 **({"elo_rating": row["p2_elo"]} if row["p2_elo"] and not opp_id.startswith("anon_") else {}),
@@ -3154,7 +3171,7 @@ def get_online_game_status(
         elif your_color == 1 and row["player1_user_id"]:
             opp_id = row["player1_user_id"]
             opponent = {
-                "user_id": opp_id,
+                "user_id": None if opp_id.startswith("anon_") else opp_id,
                 "display_name": row["p1_name"] or ("Anonymous" if opp_id.startswith("anon_") else opp_id),
                 "username": row["p1_username"],
                 **({"elo_rating": row["p1_elo"]} if row["p1_elo"] and not opp_id.startswith("anon_") else {}),

@@ -1,6 +1,5 @@
 import { Link } from 'react-router-dom';
 
-// TODO(Dave): set the real support/privacy contact address before App Store submission.
 // Shown on the privacy policy, terms, and About page (the App Store support URL).
 export const CONTACT_EMAIL = 'support@lazybrains.com';
 
@@ -133,7 +132,7 @@ export function TermsPage() {
 export function PrivacyPage() {
   return (
     <LegalLayout title="Privacy Policy">
-      <p className="text-gray-400 text-xs">Last updated: October 3, 2026</p>
+      <p className="text-gray-400 text-xs">Last updated: November 29, 2026</p>
 
       <section>
         <h2 className="text-lg font-semibold text-white mb-2">1. Information We Collect</h2>
@@ -142,7 +141,7 @@ export function PrivacyPage() {
           <li>
             <strong className="text-gray-300">Account information:</strong> If you register, we store
             your email address, username, display name, and a hashed password. Your email is used to
-            sign you in (including one-time sign-in links), verify your account, and reset your
+            sign you in (including one-time sign-in codes and links), verify your account, and reset your
             password. You can play without an account.
           </li>
           <li>
@@ -176,8 +175,9 @@ export function PrivacyPage() {
         </p>
         <ul className="list-disc list-inside mt-2 space-y-1 text-gray-400">
           <li>
-            <strong className="text-gray-300">Authentication:</strong> A JWT token stored in
-            localStorage to keep you logged in.
+            <strong className="text-gray-300">Authentication:</strong> On the website, a secure
+            HTTP-only cookie keeps you logged in; in the iOS app, a sign-in token is stored on your
+            device.
           </li>
           <li>
             <strong className="text-gray-300">Game state:</strong> Your current game is saved in
@@ -212,7 +212,10 @@ export function PrivacyPage() {
       <section>
         <h2 className="text-lg font-semibold text-white mb-2">4. Data Sharing</h2>
         <p>
-          We do not sell, rent, or share your personal information with third parties. Game records
+          We do not sell or rent your personal information, and we share it only with the service
+          providers that run KnightBall for us: Cloudflare (network delivery and security, which
+          handles all traffic to knightball.org) and Resend (which sends our sign-in, verification
+          and password-reset emails). They process it only to provide those services. Game records
           (moves, results) may be publicly visible through the game browser and replay features.
           Aggregated, anonymized game data may be used for AI research.
         </p>
@@ -280,7 +283,7 @@ export function SupportPage() {
         <ul className="list-disc list-inside mt-2 space-y-2 text-gray-400">
           <li>
             <strong className="text-gray-300">Do I need an account?</strong> No. You can play the AI
-            and online games without one. An account (email + password, or a one-time sign-in link)
+            and online games without one. An account (email + password, or a one-time sign-in code sent by email)
             keeps your rating and game history across devices.
           </li>
           <li>

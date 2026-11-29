@@ -32,11 +32,17 @@ export const API_BASE = `${BACKEND_ORIGIN}/api`;
  */
 const ANON_ID_KEY = 'knightball_native_anon_id';
 
+/** 32 random hex chars. crypto.randomUUID needs iOS 15.4; the app targets 15.0. */
+export function randomHexId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 export function nativeAnonId(): string | null {
   if (!isNativeApp) return null;
   let id = localStorage.getItem(ANON_ID_KEY);
   if (!id) {
-    id = crypto.randomUUID().replace(/-/g, '');
+    id = randomHexId();
     localStorage.setItem(ANON_ID_KEY, id);
   }
   return id;

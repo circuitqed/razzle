@@ -14,6 +14,7 @@ export default function UserMenu({ onOpenLogin, onOpenRegister, onOpenBrowser, o
   const [isOpen, setIsOpen] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
   // Close menu when clicking outside
@@ -29,7 +30,7 @@ export default function UserMenu({ onOpenLogin, onOpenRegister, onOpenBrowser, o
 
   // Reset the delete confirmation whenever the menu closes
   useEffect(() => {
-    if (!isOpen) setConfirmingDelete(false);
+    if (!isOpen) { setConfirmingDelete(false); setDeleteError(null); }
   }, [isOpen]);
 
   const handleLogout = async () => {
@@ -39,12 +40,16 @@ export default function UserMenu({ onOpenLogin, onOpenRegister, onOpenBrowser, o
 
   const handleDeleteAccount = async () => {
     setIsDeleting(true);
+    setDeleteError(null);
     try {
       await deleteAccount();
       setIsOpen(false);
       setConfirmingDelete(false);
     } catch (err) {
       console.error('Account deletion failed:', err);
+      setDeleteError(navigator.onLine === false
+        ? 'You are offline. Connect to the internet and try again.'
+        : 'Could not delete your account. Please try again.');
     } finally {
       setIsDeleting(false);
     }
@@ -155,6 +160,7 @@ export default function UserMenu({ onOpenLogin, onOpenRegister, onOpenBrowser, o
                 Permanently delete your account and sign-in details? Your finished
                 games remain anonymized. This cannot be undone.
               </p>
+              {deleteError && <p className="text-xs text-yellow-300" role="alert">{deleteError}</p>}
               <div className="flex gap-2">
                 <button
                   onClick={handleDeleteAccount}

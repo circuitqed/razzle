@@ -20,6 +20,7 @@ import { newGame, applyMove, isTerminal, getWinner, copyState } from '../engine/
 import { getLegalMoves } from '../engine/moves';
 import { EngineAPIError } from './engine';
 import * as serverApi from './engine';
+import { randomHexId } from './base';
 
 export const LOCAL_GAME_PREFIX = 'local-';
 const STORE_KEY = 'knightball_local_games';
@@ -134,7 +135,7 @@ export async function createGame(options?: {
   ai_level?: number;
   ai_model?: string;
 }): Promise<{ game_id: string }> {
-  const id = `${LOCAL_GAME_PREFIX}${crypto.randomUUID()}`;
+  const id = `${LOCAL_GAME_PREFIX}${randomHexId()}`;
   putStored({
     id,
     moves: [],
@@ -222,6 +223,8 @@ interface SyncEntry {
   humanColor?: 0 | 1;
   aiLevel?: number;
   aiModel?: string;
+  /** Server game created by an earlier, interrupted flush (resume it, don't duplicate). */
+  serverGameId?: string;
 }
 
 function loadQueue(): SyncEntry[] {
@@ -295,17 +298,26 @@ async function doFlush(): Promise<void> {
   while (queue.length > 0) {
     const entry = queue[0];
     try {
-      const { game_id } = await serverApi.createGame({
-        player1_type: 'human',
-        player2_type: entry.player2Type,
-        ai_simulations: entry.aiSimulations,
-        // Sent with the user's credentials, so a signed-in player's on-device
-        // games land in their account history with the right seat and level.
-        human_color: entry.humanColor,
-        ai_level: entry.aiLevel,
-        ai_model: entry.aiModel,
-      });
+      // Resume a replay that an earlier flush started: skip the turns the
+      // server already has rather than creating a second copy of the game.
+      let game_id = entry.serverGameId;
+      let movesOnServer = 0;
+      if (game_id) {
+        try {
+          movesOnServer = (await serverApi.getGameState(game_id)).moves?.length ?? 0;
+        } catch (err) {
+          if (!(err instanceof EngineAPIError && err.status === 404)) throw err;
+          game_id = undefined;  // gone server-side: start over
+        }
+      }
+      if (!game_id) {
+        game_id = await createServerCopy(entry);
+        saveQueue(loadQueue().map(e => e.id === entry.id ? { ...e, serverGameId: game_id } : e));
+      }
+      let sent = 0;
       for (const turn of splitIntoTurns(entry.moves)) {
+        sent += turn.length;
+        if (sent <= movesOnServer) continue;
         await serverApi.makeTurn(game_id, turn);
       }
       if (entry.resignedBy !== null) {
@@ -319,4 +331,18 @@ async function doFlush(): Promise<void> {
     queue = loadQueue().filter(e => e.id !== entry.id);
     saveQueue(queue);
   }
+}
+
+async function createServerCopy(entry: SyncEntry): Promise<string> {
+  const { game_id } = await serverApi.createGame({
+    player1_type: 'human',
+    player2_type: entry.player2Type,
+    ai_simulations: entry.aiSimulations,
+    // Sent with the user's credentials, so a signed-in player's on-device
+    // games land in their account history with the right seat and level.
+    human_color: entry.humanColor,
+    ai_level: entry.aiLevel,
+    ai_model: entry.aiModel,
+  });
+  return game_id;
 }

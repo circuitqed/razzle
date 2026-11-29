@@ -34,13 +34,13 @@ export default function LoginModal({ isOpen, onClose, onSwitchToRegister, onForg
 
   const handleMagicLink = async () => {
     setError(null);
-    if (!emailOrUsername.includes('@')) {
+    if (!emailOrUsername.trim().includes('@')) {
       setError('Enter your email address above to get a sign-in link.');
       return;
     }
     setMagicLoading(true);
     try {
-      await requestMagicLink(emailOrUsername);
+      await requestMagicLink(emailOrUsername.trim());
       setMagicSent(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not send the link.');
@@ -78,7 +78,7 @@ export default function LoginModal({ isOpen, onClose, onSwitchToRegister, onForg
     setIsLoading(true);
 
     try {
-      await loginWithEmail(emailOrUsername, password);
+      await loginWithEmail(emailOrUsername.trim(), password);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Login failed');
@@ -108,6 +108,10 @@ export default function LoginModal({ isOpen, onClose, onSwitchToRegister, onForg
               className="w-full px-3 py-2 bg-gray-700 text-white rounded border border-gray-600 focus:border-blue-500 focus:outline-none"
               required
               autoFocus
+              autoComplete="username"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
             />
           </div>
 

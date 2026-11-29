@@ -162,7 +162,7 @@ describe('AuthContext', () => {
       auth_provider: 'local',
     })
 
-    vi.mocked(authApi.logout).mockResolvedValue({ message: 'Logged out' })
+    vi.mocked(authApi.logout).mockResolvedValue(undefined)
 
     render(
       <AuthProvider>

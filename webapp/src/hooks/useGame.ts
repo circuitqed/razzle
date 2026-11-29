@@ -186,13 +186,21 @@ export function useGame(options: UseGameOptions = {}): UseGameReturn {
   const aiWorkerRef = useRef(aiWorker);
   aiWorkerRef.current = aiWorker;
 
+  // Guard against double-sends (e.g. from event bubbling)
+  const commitInProgressRef = useRef(false);
+
   // Stop any in-flight AI work for the current game (new game, undo, resign…).
-  // Bumping the generation makes in-flight async steps bail out quietly.
+  // Bumping the generation makes in-flight async steps bail out quietly, so
+  // their finally blocks skip cleanup: release the commit guard and loading
+  // flag here, or a cancel mid-commit (app backgrounded while the AI thinks)
+  // leaves the board locked.
   const cancelAI = useCallback(() => {
     gameGenRef.current++;
     aiWorkerRef.current.cancelSearch();
     setAiThinking(false); aiThinkingRef.current = false;
     setAiStalledAt(null);
+    commitInProgressRef.current = false;
+    setIsLoading(false);
   }, []);
 
   // Native: stop searching while the app is in the background (iOS suspends
@@ -398,8 +406,15 @@ export function useGame(options: UseGameOptions = {}): UseGameReturn {
           });
         }
       }
-      setRawMoves(prev => [...prev, ...aiTurnMoves]);
-      setMoveHistory(prev => [...prev, ...newRecords]);
+      // Prefer the backend's move list: after a resume mid pass-chain, earlier
+      // passes of this turn were applied before aiTurnMoves started.
+      if (currentState.moves) {
+        setRawMoves(currentState.moves);
+        setMoveHistory(historyFromMoves(currentState.moves).records);
+      } else {
+        setRawMoves(prev => [...prev, ...aiTurnMoves]);
+        setMoveHistory(prev => [...prev, ...newRecords]);
+      }
 
       // Set lastMove to last non-END_TURN for animation
       const nonEndTurns = aiTurnMoves.filter(m => m !== END_TURN_MOVE);
@@ -453,9 +468,6 @@ export function useGame(options: UseGameOptions = {}): UseGameReturn {
   // Ref for handleAIMove so commitTurn can call it without circular dependency
   const handleAIMoveRef = useRef(handleAIMove);
   handleAIMoveRef.current = handleAIMove;
-
-  // Guard against double-sends (e.g. from event bubbling)
-  const commitInProgressRef = useRef(false);
 
   // Trigger AI move when it's AI's turn and nothing else is in progress.
   // Covers: new game (AI goes first), resumed game (AI's turn), etc.

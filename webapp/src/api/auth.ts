@@ -245,9 +245,16 @@ export async function deleteAccount(): Promise<{ message: string }> {
   return result;
 }
 
-export async function logout(): Promise<{ message: string }> {
-  setNativeAuthToken(null);
-  return request('/auth/logout', { method: 'POST' });
+export async function logout(): Promise<void> {
+  // Send the request while the native token is still attached so the server
+  // revokes that session; sign out locally whatever happens (e.g. offline).
+  try {
+    await request('/auth/logout', { method: 'POST' });
+  } catch {
+    // Signing out must work without a connection.
+  } finally {
+    setNativeAuthToken(null);
+  }
 }
 
 export async function getCurrentUser(): Promise<User | null> {
