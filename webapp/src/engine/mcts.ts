@@ -32,6 +32,9 @@ export interface MCTSConfig {
   virtualLoss: number;
   /** Wall-clock budget for the simulation loop in ms (0 = unlimited). Keeps high levels responsive on slow devices. */
   maxTimeMs: number;
+  /** Nonzero: at the start of a turn, choose among the near-best moves with
+   * this seed instead of always the best (opening variety; same seed, same move). */
+  varietySeed: number;
 }
 
 export const DEFAULT_CONFIG: MCTSConfig = {
@@ -47,6 +50,7 @@ export const DEFAULT_CONFIG: MCTSConfig = {
   maxTimeMs: 0,
   batchSize: 0,
   virtualLoss: 3,
+  varietySeed: 0,
 };
 
 function autoBatchSize(numSims: number): number {
@@ -64,6 +68,9 @@ export interface MCTSNode {
   virtualLoss: number;
   children: Map<number, MCTSNode>;
   isExpanded: boolean;
+  /** The network's value for this position (from its expanding evaluation),
+   * so pass quiescence doesn't evaluate the same position twice. */
+  netValue?: number;
 }
 
 function createNode(state: EngineState, prior: number = 0): MCTSNode {
@@ -125,8 +132,9 @@ function selectChild(
   return [bestAction, bestChild!];
 }
 
-function expandNode(node: MCTSNode, policy: Float32Array): void {
+function expandNode(node: MCTSNode, policy: Float32Array, value?: number): void {
   if (node.isExpanded) return;
+  node.netValue = value;
 
   const legalMoves = getLegalMoves(node.state);
 
@@ -203,7 +211,7 @@ export async function search(
   if (!reused) {
     const evaluation = await evaluator.evaluate(root.state);
     rootValue = evaluation.value;
-    expandNode(root, evaluation.policy);
+    expandNode(root, evaluation.policy, evaluation.value);
   }
 
   // Check for immediate winning move among children (e.g. winning pass)
@@ -279,13 +287,50 @@ export async function search(
   }
 
   const best = getBestMoveFromRoot(root);
+  const move = cfg.varietySeed !== 0 && !root.state.hasPassed
+    ? pickVariedMove(root, best.move, cfg.varietySeed)
+    : best.move;
 
   return {
-    bestMove: best.move,
+    bestMove: move,
     rootNode: root,
     simsDone,
     value: best.value,
   };
+}
+
+/**
+ * Opening variety: sample among the near-best root moves so the same human
+ * line doesn't always meet the same reply. Weights are visit counts once the
+ * search has some (else the network's priors), sharpened as temperature 0.5;
+ * only the top 3 within half the best weight are eligible, so the AI never
+ * picks a move it rates clearly worse. Deterministic for a given seed.
+ */
+export function pickVariedMove(root: MCTSNode, bestMove: number, seed: number): number {
+  let childVisits = 0;
+  for (const [, child] of root.children) childVisits += child.visitCount;
+  const useVisits = childVisits >= 16;
+  const weighted: Array<[number, number]> = [];
+  for (const [action, child] of root.children) {
+    weighted.push([action, useVisits ? child.visitCount : child.prior]);
+  }
+  weighted.sort((a, b) => b[1] - a[1]);
+  const top = weighted[0]?.[1] ?? 0;
+  if (top <= 0) return bestMove;
+  const eligible = weighted.slice(0, 3).filter(([, w]) => w >= top / 2);
+  if (!eligible.some(([a]) => a === bestMove)) return bestMove;
+  const probs = eligible.map(([, w]) => w * w);
+  const total = probs.reduce((a, b) => a + b, 0);
+  // mulberry32 step: a uniform draw in [0, 1) from the seed
+  let t = (seed + 0x6d2b79f5) >>> 0;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  let r = (((t ^ (t >>> 14)) >>> 0) / 4294967296) * total;
+  for (let i = 0; i < eligible.length; i++) {
+    r -= probs[i];
+    if (r < 0) return eligible[i][0];
+  }
+  return eligible[eligible.length - 1][0];
 }
 
 /** Exact position equality (used to validate a reused search subtree). */
@@ -344,7 +389,7 @@ async function simulate(
     value = 2 * result - 1;
   } else {
     const { policy, value: evalValue } = await evaluator.evaluate(node.state);
-    expandNode(node, policy);
+    expandNode(node, policy, evalValue);
 
     // Pass quiescence
     if (cfg.passQuiescence && node.state.hasPassed) {
@@ -434,7 +479,7 @@ async function simulateBatch(
 
       // Expand
       if (!leaf.isExpanded) {
-        expandNode(leaf, policy);
+        expandNode(leaf, policy, evalValue);
       }
 
       // Pass quiescence
@@ -479,8 +524,7 @@ async function quiescenceSearch(
   const callerPlayer = node.state.currentPlayer;
 
   if (depth >= cfg.passQuiescenceMaxDepth) {
-    const { value } = await evaluator.evaluate(node.state);
-    return value;
+    return node.netValue ?? (await evaluator.evaluate(node.state)).value;
   }
 
   if (isTerminal(node.state)) {
@@ -490,7 +534,7 @@ async function quiescenceSearch(
 
   // Turn ended (hasPassed=false) - evaluate this position
   if (!node.state.hasPassed) {
-    const { value } = await evaluator.evaluate(node.state);
+    const value = node.netValue ?? (await evaluator.evaluate(node.state)).value;
     if (node.state.currentPlayer !== callerPlayer) {
       return -value;
     }
@@ -499,15 +543,14 @@ async function quiescenceSearch(
 
   // Mid-pass: search all children and take max
   if (node.children.size === 0) {
-    const { value } = await evaluator.evaluate(node.state);
-    return value;
+    return node.netValue ?? (await evaluator.evaluate(node.state)).value;
   }
 
   let bestValue = -Infinity;
   for (const [, child] of node.children) {
     if (!child.isExpanded && !isTerminal(child.state)) {
-      const { policy } = await evaluator.evaluate(child.state);
-      expandNode(child, policy);
+      const { policy, value } = await evaluator.evaluate(child.state);
+      expandNode(child, policy, value);
     }
 
     let childValue = await quiescenceSearch(child, evaluator, cfg, depth + 1);

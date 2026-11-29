@@ -31,3 +31,37 @@ describe('low-sim search follows the network', () => {
     });
   }
 });
+
+describe('opening variety', () => {
+  const legal = getLegalMoves(newGame()).filter((m) => m >= 0);
+  // Three good moves (0.3 each) and the rest poor.
+  const good = legal.slice(0, 3);
+  const net: Evaluator = {
+    async evaluate(state: EngineState) {
+      const policy = new Float32Array(NUM_ACTIONS);
+      for (const m of getLegalMoves(state)) if (m >= 0) policy[m] = 0.001;
+      if (state.ply === 0) for (const m of good) policy[m] = 0.3;
+      return { policy, value: 0 };
+    },
+  };
+
+  for (const sims of [1, 64]) {
+    it(`at ${sims} sims picks only near-best moves, the same for the same seed`, async () => {
+      const seen = new Set<number>();
+      for (let seed = 1; seed <= 40; seed++) {
+        const a = await search(newGame(), net, { numSimulations: sims, varietySeed: seed });
+        const b = await search(newGame(), net, { numSimulations: sims, varietySeed: seed });
+        expect(a.bestMove).toBe(b.bestMove);
+        expect(good).toContain(a.bestMove);
+        seen.add(a.bestMove);
+      }
+      expect(seen.size).toBeGreaterThan(1);
+    }, 60_000);
+  }
+
+  it('is off by default', async () => {
+    const moves = new Set<number>();
+    for (let i = 0; i < 5; i++) moves.add((await search(newGame(), net, { numSimulations: 64 })).bestMove);
+    expect(moves.size).toBe(1);
+  });
+});

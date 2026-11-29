@@ -114,6 +114,16 @@ function historyFromMoves(moves: number[]): { records: MoveRecord[]; lastMove: L
   return { records, lastMove };
 }
 
+/** The AI varies its first moves (plies below this) among near-best choices. */
+const OPENING_VARIETY_PLIES = 6;
+
+/** Seed for opening variety: fixed per game and ply, so a game replays exactly. */
+function varietySeed(gameId: string, ply: number): number {
+  let h = 0x811c9dc5;
+  for (const c of `${gameId}:${ply}`) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193);
+  return (h >>> 0) || 1;
+}
+
 /** Shortest time an AI turn takes on screen, however fast the search. */
 const MIN_AI_TURN_MS = 700;
 
@@ -347,6 +357,8 @@ export function useGame(options: UseGameOptions = {}): UseGameReturn {
               // No time cap: every level searches its full sims, so its strength
               // matches the calibration; the UI shows how long a move will take.
               numSimulations: aiSimulations,
+              varietySeed: currentState.ply < OPENING_VARIETY_PLIES && !currentState.has_passed
+                ? varietySeed(gameId, currentState.ply) : 0,
             });
             if (isStale()) return;
             aiMove = result.bestMove;

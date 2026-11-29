@@ -38,6 +38,7 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { HistoryIcon, BugIcon, LearnIcon, RulesIcon, SoundOnIcon, SoundOffIcon, FlipIcon } from './components/icons';
 import LogoMark from './components/LogoMark';
+import { endedByMoveLimit } from './engine/state';
 import LandingPage from './components/LandingPage';
 import Tutorial from './components/Tutorial';
 
@@ -116,7 +117,7 @@ function AppContent() {
   // Auto-match level toast
   const [levelToast, setLevelToast] = useState<string | null>(null);
   // How the finished auto-match game moved the level; shown until the next game
-  const [levelResult, setLevelResult] = useState<{ gameId: string; won: boolean; level: number } | null>(null);
+  const [levelResult, setLevelResult] = useState<{ gameId: string; won: boolean; level: number; moveLimit?: boolean } | null>(null);
 
   // Auth modals
   const [showLoginModal, setShowLoginModal] = useState(false);
@@ -268,8 +269,15 @@ function AppContent() {
       settings.difficulty === 'auto'
     ) {
       levelAdjustedGamesRef.current.add(gameState.game_id);
-      const won = gameState.winner === playerColor;
       const oldLevel = getAutoMatchLevel();
+      // The 200-ply limit is scored for the side not to move, which a player
+      // could reach by just shuffling: on the ladder it is a draw.
+      const board = gameState.board;
+      if (endedByMoveLimit([BigInt(board.p1_ball), BigInt(board.p2_ball)], gameState.ply)) {
+        setLevelResult({ gameId: gameState.game_id, won: false, level: oldLevel, moveLimit: true });
+        return;
+      }
+      const won = gameState.winner === playerColor;
       if (won) recordLevelBeaten(oldLevel);
       const newLevel = adjustAfterGame(won);
       if (user) void syncAIProgress();
@@ -405,6 +413,10 @@ function AppContent() {
   const winnerDisplay = useMemo(() => {
     if (!gameState || gameState.winner === null) return null;
     const colorClass = gameState.winner === 0 ? 'text-blue-400' : 'text-red-400';
+    if (settings.mode === 'ai' && settings.difficulty === 'auto'
+        && endedByMoveLimit([BigInt(gameState.board.p1_ball), BigInt(gameState.board.p2_ball)], gameState.ply)) {
+      return { text: 'Draw', colorClass: 'text-gray-300' };
+    }
     if (settings.mode === 'ai') {
       // Short: the AI's name and level are already shown above the board.
       const text = gameState.winner === playerColor ? 'You win!' : 'AI wins';
@@ -412,7 +424,7 @@ function AppContent() {
     }
     const text = gameState.winner === 0 ? 'Blue Wins!' : 'Red Wins!';
     return { text, colorClass };
-  }, [gameState, settings.mode, playerColor, opponentName]);
+  }, [gameState, settings.mode, settings.difficulty, playerColor, opponentName]);
 
   // Turn indicator text (consolidated with AI thinking)
   const turnIndicator = useMemo(() => {
@@ -739,7 +751,9 @@ function AppContent() {
               )}
               {gameState?.status === 'finished' && levelResult?.gameId === gameState.game_id && (
                 <span className={`text-sm font-medium ${levelResult.won ? 'text-green-400' : 'text-gray-400'}`}>
-                  {levelResult.won ? 'Level up! ' : ''}Next: {getLevelLabel(levelResult.level)}
+                  {levelResult.moveLimit
+                    ? 'Move limit reached: a draw for the ladder, level unchanged'
+                    : <>{levelResult.won ? 'Level up! ' : ''}Next: {getLevelLabel(levelResult.level)}</>}
                 </span>
               )}
               {gameState?.status === 'finished' && !user && settings.mode === 'ai' && (

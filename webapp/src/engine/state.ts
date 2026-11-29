@@ -65,6 +65,11 @@ export function isTerminal(s: EngineState): boolean {
   return false;
 }
 
+/** Game over on the 200-ply limit rather than a ball reaching the back row. */
+export function endedByMoveLimit(balls: [bigint, bigint], ply: number): boolean {
+  return ply > 200 && !(balls[0] & ROW_8_MASK) && !(balls[1] & ROW_1_MASK);
+}
+
 export function getWinner(s: EngineState): number | null {
   if (s.balls[0] & ROW_8_MASK) return 0;
   if (s.balls[1] & ROW_1_MASK) return 1;
